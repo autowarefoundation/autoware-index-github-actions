@@ -1,0 +1,43 @@
+name: Check out Index dependencies
+description: Resolve the caller's Index dependencies or reuse the commits from an earlier job.
+inputs:
+  ros_distro:
+    description: ROS distribution to look up when resolving dependencies.
+    required: false
+  pinned:
+    description: JSON list of dependencies with their resolved commits.
+    required: false
+outputs:
+  pinned:
+    description: JSON list of dependencies with their resolved commits.
+    value: ${{ steps.checkout.outputs.pinned }}
+runs:
+  using: composite
+  steps:
+    - name: Check out the registry and its dependency resolver
+      if: inputs.pinned == ''
+      uses: actions/checkout@v7
+      with:
+        repository: autowarefoundation/autoware-index
+        path: index
+        persist-credentials: false
+        sparse-checkout: |
+          distributions
+          scripts
+
+    - name: Check out dependencies
+      id: checkout
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/checkout.py
+        ROS_DISTRO: ${{ inputs.ros_distro }}
+        PINNED: ${{ inputs.pinned }}
+      run: |
+        set -euo pipefail
+        python=python3
+        if [ -z "${PINNED}" ]; then
+          python3 -m venv "${RUNNER_TEMP}/index-venv"
+          python="${RUNNER_TEMP}/index-venv/bin/python"
+          "${python}" -m pip install --quiet pyyaml catkin_pkg
+        fi
+        "${python}" -I "${SCRIPT}"
