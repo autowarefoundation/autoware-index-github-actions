@@ -15,7 +15,7 @@ name: validate-package
 #
 # base_image_stage is optional. When unset (the default), the `resolve` job
 # reads the checked-out package and picks core-devel-cuda if the package or
-# a package it depends on in this repository needs CUDA, else core-devel.
+# an Index dependency needs CUDA, else core-devel.
 # See .github/actions/detect-base-image-stage/action.yaml.
 #
 # autoware_version is optional. When unset (the default), the `resolve`
@@ -53,6 +53,11 @@ on:
           --packages-above.
         required: true
         type: string
+      required_install_paths:
+        description: Files that the build must install, one path per line relative to install/.
+        required: false
+        type: string
+        default: ''
       base_image_stage:
         description: |
           Container image stage (e.g. "core-devel" or "core-devel-cuda").
@@ -120,12 +125,18 @@ jobs:
     outputs:
       autoware_version: ${{ inputs.autoware_version || steps.latest.outputs.autoware_version }}
       base_image_stage: ${{ inputs.base_image_stage || steps.stage.outputs.base_image_stage }}
+      dependencies: ${{ steps.dependencies.outputs.pinned }}
     steps:
       - name: Check out repository
-        if: inputs.base_image_stage == ''
         uses: actions/checkout@v7
         with:
           path: src/${{ github.event.repository.name }}
+
+      - name: Resolve Index dependencies
+        id: dependencies
+        uses: autowarefoundation/autoware-index-github-actions/.github/actions/checkout-index-dependencies@main
+        with:
+          ros_distro: ${{ inputs.ros_distro }}
 
       - name: Detect base image stage
         id: stage
@@ -134,7 +145,7 @@ jobs:
         with:
           # No package list: colcon-build also builds the packages above
           # package_name, so every package of the repository counts.
-          paths: src/${{ github.event.repository.name }}
+          paths: src
 
       - name: Explain the override
         if: inputs.base_image_stage == ''
@@ -164,6 +175,12 @@ jobs:
 
       - name: Show machine specs
         run: lscpu && free -h && df -h
+
+      - name: Check out Index dependencies
+        if: needs.resolve.outputs.dependencies != '[]'
+        uses: autowarefoundation/autoware-index-github-actions/.github/actions/checkout-index-dependencies@main
+        with:
+          pinned: ${{ needs.resolve.outputs.dependencies }}
 
       - name: Remove exec_depend
         uses: autowarefoundation/autoware-github-actions/remove-exec-depend@v1
@@ -205,8 +222,21 @@ jobs:
         with:
           rosdistro: ${{ inputs.ros_distro }}
           target-packages: ${{ inputs.package_name }}
-          cache-key-element: validate-package-src-${{ inputs.package_name }}-${{ needs.resolve.outputs.autoware_version }}-${{ inputs.cache-key-element }}
+          cache-key-element: validate-package-src-${{ inputs.package_name }}-${{ needs.resolve.outputs.autoware_version }}-${{ hashFiles('src/index-dependencies/*/.git/HEAD') }}-${{ inputs.cache-key-element }}
           underlay-workspace: /opt/autoware
+
+      - name: Check required install files
+        if: inputs.required_install_paths != ''
+        shell: bash
+        env:
+          REQUIRED_INSTALL_PATHS: ${{ inputs.required_install_paths }}
+        run: |
+          while IFS= read -r path; do
+            if [[ -n "$path" && ! -s "install/$path" ]]; then
+              echo "Missing or empty install/$path" >&2
+              exit 1
+            fi
+          done <<< "$REQUIRED_INSTALL_PATHS"
 
       - name: ccache stats after build
         if: ${{ always() }}
@@ -265,6 +295,12 @@ jobs:
         with:
           path: src/${{ github.event.repository.name }}
 
+      - name: Check out Index dependencies
+        if: needs.resolve.outputs.dependencies != '[]'
+        uses: autowarefoundation/autoware-index-github-actions/.github/actions/checkout-index-dependencies@main
+        with:
+          pinned: ${{ needs.resolve.outputs.dependencies }}
+
       - name: Remove exec_depend
         uses: autowarefoundation/autoware-github-actions/remove-exec-depend@v1
 
@@ -280,6 +316,6 @@ jobs:
           target-packages: ${{ inputs.package_name }}
           source-directory: src/${{ github.event.repository.name }}
           clang-tidy-config-url: ${{ inputs.clang_tidy_config_url }}
-          cache-key-element: validate-package-src-${{ inputs.package_name }}-${{ needs.resolve.outputs.autoware_version }}-${{ inputs.cache-key-element }}
+          cache-key-element: validate-package-src-${{ inputs.package_name }}-${{ needs.resolve.outputs.autoware_version }}-${{ hashFiles('src/index-dependencies/*/.git/HEAD') }}-${{ inputs.cache-key-element }}
           artifact-name: clang-tidy-result-${{ inputs.ros_distro }}-${{ inputs.package_name }}-${{ needs.resolve.outputs.autoware_version }}
           underlay-workspace: /opt/autoware

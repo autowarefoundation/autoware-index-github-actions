@@ -19,6 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/checkout@v7
+        with:
+          repository: autowarefoundation/autoware-index
+          path: index
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Install the registry script dependencies
+        run: python3 -m pip install pyyaml catkin_pkg
+
       - name: Run the unit tests
         run: python3 -m unittest discover -s tests -v
 
